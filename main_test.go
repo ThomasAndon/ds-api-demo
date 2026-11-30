@@ -1,11 +1,64 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestDeepSeekFilesURL(t *testing.T) {
+	got, err := deepSeekFilesURL("https://api.deepseek.com/v1", "file-api-123")
+	if err != nil || got != "https://api.deepseek.com/anthropic/v1/files/file-api-123" {
+		t.Fatalf("deepSeekFilesURL = %q, %v", got, err)
+	}
+	if _, err := deepSeekFilesURL("https://proxy.example/v1", ""); err == nil {
+		t.Fatal("non-official host was accepted as DeepSeek Files API")
+	}
+}
+
+func TestExtractTextAndXLSX(t *testing.T) {
+	text, err := extractDocument("notes.md", []byte("# 标题\n正文"))
+	if err != nil || text != "# 标题\n正文" {
+		t.Fatalf("text extraction = %q, %v", text, err)
+	}
+
+	var data bytes.Buffer
+	zw := zip.NewWriter(&data)
+	shared, _ := zw.Create("xl/sharedStrings.xml")
+	_, _ = shared.Write([]byte(`<sst><si><t>姓名</t></si><si><t>张三</t></si></sst>`))
+	sheet, _ := zw.Create("xl/worksheets/sheet1.xml")
+	_, _ = sheet.Write([]byte(`<worksheet><sheetData><row><c t="s"><v>0</v></c><c t="s"><v>1</v></c><c><v>42</v></c></row></sheetData></worksheet>`))
+	_ = zw.Close()
+	text, err = extractDocument("data.xlsx", data.Bytes())
+	if err != nil || !strings.Contains(text, "姓名\t张三\t42") {
+		t.Fatalf("xlsx extraction = %q, %v", text, err)
+	}
+}
+
+func TestLargeDocumentRetrievalPrefersRelevantChunk(t *testing.T) {
+	text := strings.Repeat("无关内容甲。", 30000) + "\n部署密码轮换操作步骤：先创建新密钥，再验证，最后删除旧密钥。\n" + strings.Repeat("无关内容乙。", 30000)
+	selected := selectDocumentText(text, "密码轮换步骤是什么")
+	if !strings.Contains(selected, "部署密码轮换操作步骤") {
+		t.Fatal("relevant chunk was not selected")
+	}
+	if len([]rune(selected)) > maxRetrievedRunes+2000 {
+		t.Fatalf("retrieval result too large: %d runes", len([]rune(selected)))
+	}
+}
+
+func TestFileIDs(t *testing.T) {
+	value := []any{
+		map[string]any{"type": "document", "source": map[string]any{"type": "file", "file_id": "file-api-local-one"}},
+		map[string]any{"type": "text", "text": "question"},
+	}
+	ids := fileIDs(value)
+	if len(ids) != 1 || ids[0] != "file-api-local-one" {
+		t.Fatalf("fileIDs = %#v", ids)
+	}
+}
 
 func TestCompletionAndModelsURL(t *testing.T) {
 	tests := []struct {

@@ -28,6 +28,13 @@ OpenAI 兼容 URL、API Key、模型和温度由 `/admin` 配置，API Key 不�
 `system` 仍会被删除。其他 OpenAI 兼容中转站继续使用标准 `/chat/completions`，
 不会传递这些 DeepSeek 专用字段。
 
+附件也会随当前凭据自动选择链路：
+
+- DeepSeek 官方地址：Go 后端代理官方 Files API，聊天时原样引用官方 `file_id`，由 DeepSeek 官方解析并计入上下文。
+- 其他 OpenAI 兼容地址：Go 后端本地解析并保存文字；较小文档全文进入上下文，较大文档按当前问题选取相关片段。支持 UTF-8/UTF-16 文本、Markdown、CSV、JSON、常见代码、PDF、DOCX、PPTX 和 XLSX；扫描版 PDF 需要 OCR，当前不会自动识别。
+
+附件原件仍由浏览器 IndexedDB 保存，以便切换凭据后自动重传。服务器只保存第三方模式所需的解析文字，以及官方文件 ID 与凭据的对应关系；API Key 始终只在后端使用。
+
 生产部署见 [`deploy/README.md`](deploy/README.md)。
 
 ---

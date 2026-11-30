@@ -41,6 +41,7 @@ type app struct {
 }
 
 type llmConfig struct {
+	ProfileID         int64   `json:"-"`
 	BaseURL           string  `json:"base_url"`
 	APIKey            string  `json:"api_key,omitempty"`
 	APIKeySet         bool    `json:"api_key_set"`
@@ -111,6 +112,8 @@ func main() {
 	mux.HandleFunc("DELETE /api/sessions/{id}", a.accessOnly(a.deleteSession))
 	mux.HandleFunc("POST /api/sessions/import", a.accessOnly(a.importSessions))
 	mux.HandleFunc("POST /api/chat/completions", a.accessOnly(a.chat))
+	mux.HandleFunc("POST /anthropic/v1/files", a.accessOnly(a.uploadFile))
+	mux.HandleFunc("DELETE /anthropic/v1/files/{id}", a.accessOnly(a.deleteFile))
 	mux.HandleFunc("POST /api/admin/login", a.adminLogin)
 	mux.HandleFunc("POST /api/admin/logout", a.adminLogout)
 	mux.HandleFunc("GET /api/admin/config", a.adminOnly(a.getConfig))
@@ -138,6 +141,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`CREATE TABLE IF NOT EXISTS llm_config (id TINYINT UNSIGNED NOT NULL PRIMARY KEY, base_url VARCHAR(1024) NOT NULL, api_key_enc TEXT NOT NULL, model VARCHAR(255) NOT NULL, system_prompt TEXT NOT NULL, temperature DECIMAL(4,3) NOT NULL DEFAULT 0.700, access_password_hash CHAR(64) NOT NULL DEFAULT '', updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		`CREATE TABLE IF NOT EXISTS llm_profiles (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, name VARCHAR(100) NOT NULL, base_url VARCHAR(1024) NOT NULL, api_key_enc TEXT NOT NULL, model VARCHAR(255) NOT NULL, temperature DECIMAL(4,3) NOT NULL DEFAULT 0.700, is_active TINYINT(1) NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, INDEX idx_llm_profiles_active (is_active)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		`CREATE TABLE IF NOT EXISTS chat_sessions (id VARCHAR(80) NOT NULL PRIMARY KEY, title VARCHAR(255) NOT NULL DEFAULT '', session_json LONGTEXT NOT NULL, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, INDEX idx_chat_sessions_updated (updated_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+		`CREATE TABLE IF NOT EXISTS uploaded_files (id VARCHAR(160) NOT NULL PRIMARY KEY, profile_id BIGINT UNSIGNED NOT NULL, storage_kind VARCHAR(16) NOT NULL, filename VARCHAR(512) NOT NULL, mime_type VARCHAR(255) NOT NULL DEFAULT '', size_bytes BIGINT UNSIGNED NOT NULL, extracted_text LONGTEXT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_uploaded_files_profile (profile_id), INDEX idx_uploaded_files_created (created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 	}
 	for _, statement := range statements {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
@@ -465,9 +469,13 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) {
 		a.chatDeepSeekNative(w, r, in, cfg)
 		return
 	}
-	payload, lastUser, err := buildOpenAIRequest(in, cfg)
+	payload, lastUser, err := a.buildOpenAIRequestWithFiles(r.Context(), in, cfg)
 	if err != nil {
-		writeError(w, 400, "没有可发送的文本")
+		if strings.Contains(err.Error(), "file_ids do not exist") {
+			writeError(w, 400, err.Error())
+		} else {
+			writeError(w, 400, "没有可发送的文本")
+		}
 		return
 	}
 	body, _ := json.Marshal(payload)
@@ -627,6 +635,7 @@ func (a *app) chatDeepSeekNative(w http.ResponseWriter, r *http.Request, in chat
 	req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("anthropic-beta", filesBeta)
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
 		writeError(w, 502, "连接模型服务失败: "+err.Error())
@@ -681,7 +690,7 @@ func (a *app) readConfig(ctx context.Context) (llmConfig, error) {
 	var c llmConfig
 	var enc string
 	var accessHash string
-	err := a.db.QueryRowContext(ctx, `SELECT p.base_url,p.api_key_enc,p.model,p.temperature,c.access_password_hash FROM llm_profiles p JOIN llm_config c ON c.id=1 WHERE p.is_active=1 ORDER BY p.id LIMIT 1`).Scan(&c.BaseURL, &enc, &c.Model, &c.Temperature, &accessHash)
+	err := a.db.QueryRowContext(ctx, `SELECT p.id,p.base_url,p.api_key_enc,p.model,p.temperature,c.access_password_hash FROM llm_profiles p JOIN llm_config c ON c.id=1 WHERE p.is_active=1 ORDER BY p.id LIMIT 1`).Scan(&c.ProfileID, &c.BaseURL, &enc, &c.Model, &c.Temperature, &accessHash)
 	if err != nil {
 		return c, err
 	}
@@ -697,7 +706,7 @@ func (a *app) readConfig(ctx context.Context) (llmConfig, error) {
 }
 
 func (a *app) readProfileConfig(ctx context.Context, id int64) (llmConfig, error) {
-	var c llmConfig
+	c := llmConfig{ProfileID: id}
 	var enc string
 	err := a.db.QueryRowContext(ctx, `SELECT base_url,api_key_enc,model,temperature FROM llm_profiles WHERE id=?`, id).Scan(&c.BaseURL, &enc, &c.Model, &c.Temperature)
 	if err != nil {
