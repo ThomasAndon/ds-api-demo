@@ -356,6 +356,10 @@
   }
 }
 
+.md-mermaid-viewer {
+  position: relative;
+}
+
 .md-mermaid-diagram {
   padding: 16px;
   overflow: auto;
@@ -366,6 +370,123 @@
     max-width: 100%;
     height: auto;
     margin: 0 auto;
+  }
+}
+
+.md-mermaid-actions {
+  position: absolute;
+  z-index: 1;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--dsw-alias-border-inverted);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  opacity: 0;
+  transform: translateY(-2px);
+  transition:
+    opacity var(--ds-transition-duration) var(--ds-ease-in-out),
+    transform var(--ds-transition-duration) var(--ds-ease-in-out);
+}
+
+.md-mermaid-viewer:hover .md-mermaid-actions,
+.md-mermaid-viewer:focus-within .md-mermaid-actions {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.md-mermaid-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  cursor: pointer;
+
+  &:hover,
+  &:active {
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--dsw-alias-button-primary-fill);
+    outline-offset: 1px;
+  }
+}
+
+.md-mermaid-fullscreen {
+  position: fixed;
+  z-index: 1100;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
+}
+
+.md-mermaid-fullscreen-header {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 60px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--dsw-alias-border-inverted);
+  font-size: 16px;
+  font-weight: 500;
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.md-mermaid-fullscreen-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.md-mermaid-fullscreen-diagram {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 32px;
+  overflow: auto;
+
+  > svg {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    margin: auto;
+  }
+}
+
+@media (hover: none) {
+  .md-mermaid-actions {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .md-mermaid-fullscreen-header {
+    min-height: 52px;
+    padding: 0 12px 0 16px;
+  }
+
+  .md-mermaid-fullscreen-diagram {
+    padding: 16px;
   }
 }
 

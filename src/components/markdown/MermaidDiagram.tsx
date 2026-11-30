@@ -1,7 +1,23 @@
 import { useTranslate } from '../../i18n/index.js'
 import { memo, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTheme } from '../../app/theme.js'
 import { renderMermaid } from '../../services/markdown/mermaid.js'
+import {
+  IconCloseOutline16,
+  IconDownloadOutline16,
+  IconFullscreenOutline16,
+} from '../base/icons.js'
+
+const downloadSvg = (svg: string) => {
+  const source = svg.startsWith('<?xml') ? svg : `<?xml version="1.0" encoding="UTF-8"?>\n${svg}`
+  const url = URL.createObjectURL(new Blob([source], { type: 'image/svg+xml;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'mermaid-diagram.svg'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
+}
 
 /** 流式绘制最新内容、保留上次有效图；回答结束后才显示渲染错误。 */
 export const MermaidDiagram = memo(function MermaidDiagram({
@@ -13,6 +29,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
 }) {
   const t = useTranslate()
   const dark = useTheme() === 'dark'
+  const [fullscreen, setFullscreen] = useState(false)
   const [result, setResult] = useState({ svg: '', failedCode: null as string | null })
   const latestCodeRef = useRef(code)
   latestCodeRef.current = code
@@ -76,6 +93,24 @@ export const MermaidDiagram = memo(function MermaidDiagram({
     }
   }, [dark, loading, finalCode])
 
+  useEffect(() => {
+    if (!fullscreen) {
+      return
+    }
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setFullscreen(false)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [fullscreen])
+
   if (!code.trim() || !result.svg) {
     return (
       <div className="md-mermaid-status" role="status">
@@ -88,5 +123,76 @@ export const MermaidDiagram = memo(function MermaidDiagram({
     )
   }
 
-  return <div className="md-mermaid-diagram" dangerouslySetInnerHTML={{ __html: result.svg }} />
+  const actions = (
+    <div className="md-mermaid-actions">
+      <button
+        type="button"
+        className="md-mermaid-action"
+        aria-label={t('mermaidFullscreen')}
+        title={t('mermaidFullscreen')}
+        onClick={() => setFullscreen(true)}
+      >
+        <IconFullscreenOutline16 />
+      </button>
+      <button
+        type="button"
+        className="md-mermaid-action"
+        aria-label={t('mermaidDownload')}
+        title={t('mermaidDownload')}
+        onClick={() => downloadSvg(result.svg)}
+      >
+        <IconDownloadOutline16 />
+      </button>
+    </div>
+  )
+
+  return (
+    <>
+      <div className="md-mermaid-viewer">
+        {actions}
+        <div className="md-mermaid-diagram" dangerouslySetInnerHTML={{ __html: result.svg }} />
+      </div>
+      {fullscreen
+        ? createPortal(
+            <div
+              className="md-mermaid-fullscreen"
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('mermaidFullscreenTitle')}
+              onMouseDown={(event) => event.target === event.currentTarget && setFullscreen(false)}
+            >
+              <div className="md-mermaid-fullscreen-header">
+                <span>{t('mermaidFullscreenTitle')}</span>
+                <div className="md-mermaid-fullscreen-actions">
+                  <button
+                    type="button"
+                    className="md-mermaid-action"
+                    aria-label={t('mermaidDownload')}
+                    title={t('mermaidDownload')}
+                    onClick={() => downloadSvg(result.svg)}
+                  >
+                    <IconDownloadOutline16 />
+                  </button>
+                  <button
+                    type="button"
+                    className="md-mermaid-action"
+                    aria-label={t('close')}
+                    title={t('close')}
+                    autoFocus
+                    onClick={() => setFullscreen(false)}
+                  >
+                    <IconCloseOutline16 />
+                  </button>
+                </div>
+              </div>
+              <div
+                className="md-mermaid-fullscreen-diagram"
+                dangerouslySetInnerHTML={{ __html: result.svg }}
+              />
+            </div>,
+            document.body
+          )
+        : null}
+    </>
+  )
 })
