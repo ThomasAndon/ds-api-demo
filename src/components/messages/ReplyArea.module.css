@@ -3,11 +3,19 @@
 }
 
 .title {
+  position: sticky;
+  top: 0;
+  z-index: 4;
   display: flex;
   align-items: center;
+  width: fit-content;
   height: 34px;
   margin-bottom: 2px;
+  padding-right: 8px;
+  border-radius: 8px;
   color: var(--dsw-alias-label-secondary);
+  background-color: var(--dsw-alias-bg-base);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
   cursor: pointer;
   user-select: none;
   transition: color 0.2s;
@@ -15,6 +23,10 @@
   &:hover {
     color: var(--dsw-alias-label-primary);
   }
+}
+
+.withStickyTitle :global(.md-code-block-banner) {
+  top: 36px;
 }
 
 .titleIcon {

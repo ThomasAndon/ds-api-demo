@@ -1,5 +1,6 @@
 declare const styles: {
   readonly "area": string;
+  readonly "withStickyTitle": string;
   readonly "title": string;
   readonly "titleIcon": string;
   readonly "stoppedIcon": string;

@@ -326,12 +326,16 @@
 }
 
 .md-code-block-banner {
+  position: sticky;
+  top: 0;
+  z-index: 3;
   background: var(--dsl-code-block-banner-background-color);
   display: flex;
   justify-content: space-between;
   font: var(--dsl-code-block-banner-font);
   border-top-left-radius: var(--dsl-code-block-border-radius);
   border-top-right-radius: var(--dsl-code-block-border-radius);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
 }
 
 .md-code-block > pre {
