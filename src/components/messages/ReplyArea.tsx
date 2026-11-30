@@ -1,6 +1,6 @@
 import { useTranslate } from '../../i18n/index.js'
 import clsx from 'clsx'
-import { memo, useEffect, useState, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   IconBrowseOutline16,
   IconBrowseWarningOutline16,
@@ -66,8 +66,22 @@ export const ReplyArea = memo(function ReplyArea({
 }) {
   useTranslate()
   const [open, setOpen] = useState(true)
+  const areaRef = useRef<HTMLDivElement>(null)
+  const alignAnswerRef = useRef(false)
   const titleActive = streaming && !hasResponse
   useTicker(titleActive, 1000)
+
+  useLayoutEffect(() => {
+    if (open || !alignAnswerRef.current) {
+      return
+    }
+    alignAnswerRef.current = false
+    const answer = areaRef.current?.nextElementSibling
+    if (answer?.classList.contains('ds-assistant-message-main-content')) {
+      ;(answer.firstElementChild ?? answer).scrollIntoView({ block: 'start' })
+    }
+  }, [open])
+
   if (view.steps.length === 0 && !(message.thinking && streaming)) {
     return null
   }
@@ -75,10 +89,19 @@ export const ReplyArea = memo(function ReplyArea({
   const thinking = message.thinking ?? view.steps.some((step) => step.type === 'thinking')
   const title = thinking ? getAreaTitle(view, streaming, Date.now(), hasResponse) : null
   const stopped = !streaming && !hasResponse
+
   return (
-    <div className={clsx(styles.area, title && open && styles.withStickyTitle)}>
+    <div ref={areaRef} className={clsx(styles.area, title && open && styles.withStickyTitle)}>
       {title ? (
-        <div className={styles.title} onClick={() => setOpen((value) => !value)}>
+        <div
+          className={styles.title}
+          onClick={() => {
+            if (open) {
+              alignAnswerRef.current = true
+            }
+            setOpen((value) => !value)
+          }}
+        >
           <span className={clsx(styles.titleIcon, stopped && styles.stoppedIcon)}>
             <IconThinkOutline16 />
           </span>

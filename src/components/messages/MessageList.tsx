@@ -11,6 +11,7 @@ import { closeSearchPanel } from '../search/searchPanelState.js'
 import { AssistantMessage } from './AssistantMessage.js'
 import { ScrollToBottomContext } from './scrollContext.js'
 import { UserMessage } from './UserMessage.js'
+import { QuestionDock } from './QuestionDock.js'
 import type { Message } from '../../services/chat/types.js'
 
 /**
@@ -60,6 +61,10 @@ export const MessageList = ({
     setPreviousVersions(versions)
   }
   const lastMessageId = messages.at(-1)?.id
+  const questions = useMemo(
+    () => messages.filter((message) => message.role === 'user'),
+    [messages]
+  )
   const scrollToBottom = useCallback(() => {
     const el = scrollRef.current
     if (el && stickyRef.current) {
@@ -175,6 +180,7 @@ export const MessageList = ({
           </div>
         </div>
         {footer}
+        <QuestionDock questions={questions} scrollRef={scrollRef} />
       </div>
     </ScrollToBottomContext.Provider>
   )

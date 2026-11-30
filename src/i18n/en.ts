@@ -42,6 +42,7 @@ export const en = {
   previousVersion: 'Previous version',
   nextVersion: 'Next version',
   searchResult: 'Search results',
+  questionDockLabel: 'Question history navigation',
   mermaidDiagram: 'Diagram',
   mermaidCode: 'Code',
   mermaidEmpty: 'This diagram is empty.',

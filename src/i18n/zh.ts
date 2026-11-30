@@ -38,6 +38,7 @@ export const zh = {
   previousVersion: '上一个版本',
   nextVersion: '下一个版本',
   searchResult: '搜索结果',
+  questionDockLabel: '历史问题导航',
   mermaidDiagram: '图表',
   mermaidCode: '代码',
   mermaidEmpty: '图表为空',
