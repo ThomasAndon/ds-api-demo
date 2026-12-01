@@ -9,14 +9,26 @@ import {
   IconFullscreenOutline16,
 } from '../base/icons.js'
 
+const toSvgSource = (svg: string) =>
+  svg.startsWith('<?xml') ? svg : `<?xml version="1.0" encoding="UTF-8"?>\n${svg}`
+
+const createSvgUrl = (svg: string) =>
+  URL.createObjectURL(new Blob([toSvgSource(svg)], { type: 'image/svg+xml;charset=utf-8' }))
+
 const downloadSvg = (svg: string) => {
-  const source = svg.startsWith('<?xml') ? svg : `<?xml version="1.0" encoding="UTF-8"?>\n${svg}`
-  const url = URL.createObjectURL(new Blob([source], { type: 'image/svg+xml;charset=utf-8' }))
+  const url = createSvgUrl(svg)
   const link = document.createElement('a')
   link.href = url
   link.download = 'mermaid-diagram.svg'
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
+const openSvgInNewTab = (svg: string) => {
+  const url = createSvgUrl(svg)
+  window.open(url, '_blank', 'noopener,noreferrer')
+  // 新标签页加载 Blob 后不再依赖原页面；保留一段时间，避免慢设备尚未读取就释放。
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
 /** 流式绘制最新内容、保留上次有效图；回答结束后才显示渲染错误。 */
@@ -143,6 +155,15 @@ export const MermaidDiagram = memo(function MermaidDiagram({
       >
         <IconDownloadOutline16 />
       </button>
+      <button
+        type="button"
+        className="md-mermaid-action md-mermaid-action-text"
+        aria-label={t('mermaidNewTab')}
+        title={t('mermaidNewTab')}
+        onClick={() => openSvgInNewTab(result.svg)}
+      >
+        {t('mermaidNewTab')}
+      </button>
     </div>
   )
 
@@ -172,6 +193,15 @@ export const MermaidDiagram = memo(function MermaidDiagram({
                     onClick={() => downloadSvg(result.svg)}
                   >
                     <IconDownloadOutline16 />
+                  </button>
+                  <button
+                    type="button"
+                    className="md-mermaid-action md-mermaid-action-text"
+                    aria-label={t('mermaidNewTab')}
+                    title={t('mermaidNewTab')}
+                    onClick={() => openSvgInNewTab(result.svg)}
+                  >
+                    {t('mermaidNewTab')}
                   </button>
                   <button
                     type="button"

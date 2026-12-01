@@ -427,6 +427,13 @@
   }
 }
 
+.md-mermaid-action-text {
+  width: auto;
+  padding: 0 9px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
 .md-mermaid-fullscreen {
   position: fixed;
   z-index: 1100;

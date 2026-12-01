@@ -52,6 +52,7 @@ export const en = {
   mermaidFullscreen: 'View fullscreen',
   mermaidFullscreenTitle: 'Diagram preview',
   mermaidDownload: 'Download diagram',
+  mermaidNewTab: 'New tab',
   toolSearchIntro: 'Searching for',
   messageSearching: 'Searching...',
   imageSearching: 'Searching by image...',

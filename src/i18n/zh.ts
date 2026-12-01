@@ -48,6 +48,7 @@ export const zh = {
   mermaidFullscreen: '全屏查看',
   mermaidFullscreenTitle: '图表预览',
   mermaidDownload: '下载图表',
+  mermaidNewTab: '新tab',
   toolSearchIntro: '搜索',
   messageSearching: '搜索中...',
   imageSearching: '图像搜索中...',
