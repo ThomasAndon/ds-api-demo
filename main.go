@@ -461,6 +461,9 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "读取模型配置失败")
 		return
 	}
+	if a.streamWorkflowCopyContent(w, r, in, cfg) {
+		return
+	}
 	if cfg.APIKey == "" {
 		writeError(w, 503, "请先在 /admin 配置 API Key")
 		return

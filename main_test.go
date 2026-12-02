@@ -3,11 +3,62 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+func TestWorkflowCopyTriggerUsesLatestUserMessage(t *testing.T) {
+	in := chatRequest{Messages: []appMessage{
+		{Role: "user", Content: "以前问过 dify工作流"},
+		{Role: "assistant", Content: "answer"},
+		{Role: "user", Content: "普通问题"},
+	}}
+	if _, requested := workflowCopyRequested(in); requested {
+		t.Fatal("an old trigger activated the current request")
+	}
+	in.Messages[len(in.Messages)-1].Content = []any{
+		map[string]any{"type": "text", "text": "请给我 dify工作流 原文"},
+	}
+	question, requested := workflowCopyRequested(in)
+	if !requested || !strings.Contains(question, workflowCopyTrigger) {
+		t.Fatalf("latest trigger was not detected: %q", question)
+	}
+}
+
+func TestTextCodeBlockProtectsMarkdownAndNestedFences(t *testing.T) {
+	content := "# 标题\n```md\n原始内容\n```\n"
+	got := textCodeBlock(content)
+	if !strings.HasPrefix(got, "````txt\n") || !strings.HasSuffix(got, "\n````") {
+		t.Fatalf("unsafe text fence: %q", got)
+	}
+	if !strings.Contains(got, content) {
+		t.Fatal("original Markdown content changed")
+	}
+}
+
+func TestSyntheticTextUsesDeepSeekEventShapeAndRuneDeltas(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	streamSyntheticText(recorder, context.Background(), "deepseek-flash", "中A", "dify工作流", 0)
+	body := recorder.Body.String()
+	for _, required := range []string{
+		"event: message_start",
+		`"model":"deepseek-flash"`,
+		"event: content_block_start",
+		`"text":"中"`,
+		`"text":"A"`,
+		"event: content_block_stop",
+		`"title":"dify工作流"`,
+		"event: message_stop",
+	} {
+		if !strings.Contains(body, required) {
+			t.Fatalf("stream missing %q:\n%s", required, body)
+		}
+	}
+}
 
 func TestDeepSeekFilesURL(t *testing.T) {
 	got, err := deepSeekFilesURL("https://api.deepseek.com/v1", "file-api-123")
