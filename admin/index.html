@@ -11,4 +11,5 @@
 <label>温度<input id="temperature" type="number" min="0" max="2" step="0.1" value="0.7" required></label>
 <button id="save-profile">保存凭据</button><p id="profile-status"></p></form>
 <form id="access-form" class="access"><h2>前台密码</h2><label>新的前台密码<input id="access_password" type="password" autocomplete="new-password" placeholder="留空不会修改"></label><button>更新前台密码</button><p id="access-status"></p></form>
+<form id="data-cleaning-form" class="prompt-editor"><h2>数据清洗前置文本</h2><p>仅在新对话的第一条用户请求包含“数据清洗”时，自动添加到实际发送给官方 DeepSeek 的提示词前面。</p><label>前置文本<textarea id="data_cleaning_prompt" rows="18" spellcheck="false"></textarea></label><button id="save-data-cleaning" type="submit">保存前置文本</button><p id="data-cleaning-status"></p></form>
 </section></main><script src="/admin/admin.js"></script></body></html>

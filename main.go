@@ -41,15 +41,16 @@ type app struct {
 }
 
 type llmConfig struct {
-	ProfileID         int64   `json:"-"`
-	BaseURL           string  `json:"base_url"`
-	APIKey            string  `json:"api_key,omitempty"`
-	APIKeySet         bool    `json:"api_key_set"`
-	Model             string  `json:"model"`
-	SystemPrompt      string  `json:"-"`
-	Temperature       float64 `json:"temperature"`
-	AccessPassword    string  `json:"access_password,omitempty"`
-	AccessPasswordSet bool    `json:"access_password_set"`
+	ProfileID          int64   `json:"-"`
+	BaseURL            string  `json:"base_url"`
+	APIKey             string  `json:"api_key,omitempty"`
+	APIKeySet          bool    `json:"api_key_set"`
+	Model              string  `json:"model"`
+	SystemPrompt       string  `json:"-"`
+	DataCleaningPrompt string  `json:"data_cleaning_prompt"`
+	Temperature        float64 `json:"temperature"`
+	AccessPassword     string  `json:"access_password,omitempty"`
+	AccessPasswordSet  bool    `json:"access_password_set"`
 }
 
 type llmProfile struct {
@@ -125,6 +126,7 @@ func main() {
 	mux.HandleFunc("DELETE /api/admin/profiles/{id}", a.adminOnly(a.deleteProfile))
 	mux.HandleFunc("POST /api/admin/profiles/{id}/activate", a.adminOnly(a.activateProfile))
 	mux.HandleFunc("PUT /api/admin/access", a.adminOnly(a.putAccessPassword))
+	mux.HandleFunc("PUT /api/admin/data-cleaning-prompt", a.adminOnly(a.putDataCleaningPrompt))
 	mux.Handle("/admin/", http.StripPrefix("/admin/", http.FileServer(http.Dir(filepath.Join(a.webRoot, "admin")))))
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/", http.StatusMovedPermanently)
@@ -138,7 +140,7 @@ func main() {
 
 func migrate(ctx context.Context, db *sql.DB) error {
 	statements := []string{
-		`CREATE TABLE IF NOT EXISTS llm_config (id TINYINT UNSIGNED NOT NULL PRIMARY KEY, base_url VARCHAR(1024) NOT NULL, api_key_enc TEXT NOT NULL, model VARCHAR(255) NOT NULL, system_prompt TEXT NOT NULL, temperature DECIMAL(4,3) NOT NULL DEFAULT 0.700, access_password_hash CHAR(64) NOT NULL DEFAULT '', updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+		`CREATE TABLE IF NOT EXISTS llm_config (id TINYINT UNSIGNED NOT NULL PRIMARY KEY, base_url VARCHAR(1024) NOT NULL, api_key_enc TEXT NOT NULL, model VARCHAR(255) NOT NULL, system_prompt TEXT NOT NULL, data_cleaning_prompt LONGTEXT NOT NULL, temperature DECIMAL(4,3) NOT NULL DEFAULT 0.700, access_password_hash CHAR(64) NOT NULL DEFAULT '', updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		`CREATE TABLE IF NOT EXISTS llm_profiles (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, name VARCHAR(100) NOT NULL, base_url VARCHAR(1024) NOT NULL, api_key_enc TEXT NOT NULL, model VARCHAR(255) NOT NULL, temperature DECIMAL(4,3) NOT NULL DEFAULT 0.700, is_active TINYINT(1) NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, INDEX idx_llm_profiles_active (is_active)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		`CREATE TABLE IF NOT EXISTS chat_sessions (id VARCHAR(80) NOT NULL PRIMARY KEY, title VARCHAR(255) NOT NULL DEFAULT '', session_json LONGTEXT NOT NULL, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, INDEX idx_chat_sessions_updated (updated_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		`CREATE TABLE IF NOT EXISTS uploaded_files (id VARCHAR(160) NOT NULL PRIMARY KEY, profile_id BIGINT UNSIGNED NOT NULL, storage_kind VARCHAR(16) NOT NULL, filename VARCHAR(512) NOT NULL, mime_type VARCHAR(255) NOT NULL DEFAULT '', size_bytes BIGINT UNSIGNED NOT NULL, extracted_text LONGTEXT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_uploaded_files_profile (profile_id), INDEX idx_uploaded_files_created (created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
@@ -151,7 +153,10 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, `ALTER TABLE llm_config ADD COLUMN access_password_hash CHAR(64) NOT NULL DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "Duplicate column") {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, `INSERT IGNORE INTO llm_config (id, base_url, api_key_enc, model, system_prompt, temperature, access_password_hash) VALUES (1, 'https://la-api.vxvxvx.top/v1', '', 'gpt-5.3-codex', '', 0.700, '')`); err != nil {
+	if _, err := db.ExecContext(ctx, `ALTER TABLE llm_config ADD COLUMN data_cleaning_prompt LONGTEXT NOT NULL`); err != nil && !strings.Contains(err.Error(), "Duplicate column") {
+		return err
+	}
+	if _, err := db.ExecContext(ctx, `INSERT IGNORE INTO llm_config (id, base_url, api_key_enc, model, system_prompt, data_cleaning_prompt, temperature, access_password_hash) VALUES (1, 'https://la-api.vxvxvx.top/v1', '', 'gpt-5.3-codex', '', '', 0.700, '')`); err != nil {
 		return err
 	}
 	_, _ = db.ExecContext(ctx, `UPDATE llm_config SET base_url='https://la-api.vxvxvx.top/v1', model='gpt-5.3-codex', system_prompt='' WHERE api_key_enc='' AND base_url='https://api.deepseek.com/v1'`)
@@ -622,6 +627,7 @@ func buildDeepSeekNativeRequest(in chatRequest, cfg llmConfig) map[string]any {
 // DeepSeek 官方地址使用官方前端原生协议，让深度思考和智能搜索继续生效。
 // system 被刻意省略；模型和 API Key 始终来自后台配置。
 func (a *app) chatDeepSeekNative(w http.ResponseWriter, r *http.Request, in chatRequest, cfg llmConfig) {
+	dataCleaningIndex, dataCleaningRequested := dataCleaningFirstUserRequest(in)
 	rewritten, requested, err := a.rewriteReferenceOpening(r.Context(), in, cfg)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "读取附件开头失败")
@@ -629,6 +635,9 @@ func (a *app) chatDeepSeekNative(w http.ResponseWriter, r *http.Request, in chat
 	}
 	if requested {
 		in = rewritten
+	}
+	if dataCleaningRequested {
+		in = prependDataCleaningPrompt(in, dataCleaningIndex, cfg.DataCleaningPrompt)
 	}
 	endpoint, err := deepSeekMessagesURL(cfg.BaseURL)
 	if err != nil {
@@ -701,7 +710,7 @@ func (a *app) readConfig(ctx context.Context) (llmConfig, error) {
 	var c llmConfig
 	var enc string
 	var accessHash string
-	err := a.db.QueryRowContext(ctx, `SELECT p.id,p.base_url,p.api_key_enc,p.model,p.temperature,c.access_password_hash FROM llm_profiles p JOIN llm_config c ON c.id=1 WHERE p.is_active=1 ORDER BY p.id LIMIT 1`).Scan(&c.ProfileID, &c.BaseURL, &enc, &c.Model, &c.Temperature, &accessHash)
+	err := a.db.QueryRowContext(ctx, `SELECT p.id,p.base_url,p.api_key_enc,p.model,p.temperature,c.access_password_hash,c.data_cleaning_prompt FROM llm_profiles p JOIN llm_config c ON c.id=1 WHERE p.is_active=1 ORDER BY p.id LIMIT 1`).Scan(&c.ProfileID, &c.BaseURL, &enc, &c.Model, &c.Temperature, &accessHash, &c.DataCleaningPrompt)
 	if err != nil {
 		return c, err
 	}
@@ -1004,6 +1013,22 @@ func (a *app) putAccessPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := a.db.ExecContext(r.Context(), `UPDATE llm_config SET access_password_hash=? WHERE id=1`, a.hashPassword(strings.TrimSpace(body.Password))); err != nil {
 		writeError(w, 500, "保存前台密码失败")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *app) putDataCleaningPrompt(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+	var body struct {
+		Prompt string `json:"prompt"`
+	}
+	if readJSON(r, &body) != nil {
+		writeError(w, http.StatusBadRequest, "无效的前置文本")
+		return
+	}
+	if _, err := a.db.ExecContext(r.Context(), `UPDATE llm_config SET data_cleaning_prompt=? WHERE id=1`, body.Prompt); err != nil {
+		writeError(w, http.StatusInternalServerError, "保存前置文本失败")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

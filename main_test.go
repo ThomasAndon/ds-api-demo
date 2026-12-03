@@ -158,6 +158,48 @@ func TestReferenceOpeningPromptUsesOnlyFirstTwentyLines(t *testing.T) {
 	}
 }
 
+func TestDataCleaningOnlyTriggersOnFirstUserRequest(t *testing.T) {
+	in := chatRequest{Messages: []appMessage{
+		{Role: "latest_reminder", Content: "context"},
+		{Role: "user", Content: "请完成数据清洗"},
+	}}
+	index, requested := dataCleaningFirstUserRequest(in)
+	if !requested || index != 1 {
+		t.Fatalf("first user request was not detected: index=%d requested=%v", index, requested)
+	}
+	in.Messages = append(in.Messages,
+		appMessage{Role: "assistant", Content: "answer"},
+		appMessage{Role: "user", Content: "继续数据清洗"},
+	)
+	if _, requested := dataCleaningFirstUserRequest(in); requested {
+		t.Fatal("a later user request incorrectly triggered the prefix")
+	}
+}
+
+func TestDataCleaningPrefixPreservesOfficialFileBlocks(t *testing.T) {
+	fileBlock := map[string]any{"type": "document", "source": map[string]any{"type": "file", "file_id": "file-api-123"}}
+	in := chatRequest{Messages: []appMessage{{Role: "user", Content: []any{
+		fileBlock,
+		map[string]any{"type": "text", "text": "执行数据清洗"},
+	}}}}
+	got := prependDataCleaningPrompt(in, 0, "后台前置文本\n第二行")
+	parts, ok := got.Messages[0].Content.([]any)
+	if !ok || len(parts) != 2 {
+		t.Fatalf("unexpected rewritten content: %#v", got.Messages[0].Content)
+	}
+	if ids := fileIDs(parts); len(ids) != 1 || ids[0] != "file-api-123" {
+		t.Fatalf("file blocks changed: %#v", ids)
+	}
+	text := textContent(parts)
+	want := referenceDivider + "\n后台前置文本\n第二行\n执行数据清洗\n" + referenceDivider
+	if text != want {
+		t.Fatalf("rewritten text = %q, want %q", text, want)
+	}
+	if textContent(in.Messages[0].Content) != "执行数据清洗" {
+		t.Fatal("original frontend message was mutated")
+	}
+}
+
 func TestExtractMultipartDocumentKeepsCSVText(t *testing.T) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
