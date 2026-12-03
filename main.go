@@ -622,6 +622,14 @@ func buildDeepSeekNativeRequest(in chatRequest, cfg llmConfig) map[string]any {
 // DeepSeek 官方地址使用官方前端原生协议，让深度思考和智能搜索继续生效。
 // system 被刻意省略；模型和 API Key 始终来自后台配置。
 func (a *app) chatDeepSeekNative(w http.ResponseWriter, r *http.Request, in chatRequest, cfg llmConfig) {
+	rewritten, requested, err := a.rewriteReferenceOpening(r.Context(), in, cfg)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "读取附件开头失败")
+		return
+	}
+	if requested {
+		in = rewritten
+	}
 	endpoint, err := deepSeekMessagesURL(cfg.BaseURL)
 	if err != nil {
 		writeError(w, 500, "后台 URL 配置无效")

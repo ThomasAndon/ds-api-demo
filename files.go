@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
@@ -31,6 +33,8 @@ const (
 	chunkRunes        = 4000
 	maxRetrievedRunes = 48000
 	filesBeta         = "files-api-2025-04-14"
+	referenceOpening  = "参考开头"
+	referenceDivider  = "——————"
 )
 
 type storedFile struct {
@@ -76,7 +80,13 @@ func (a *app) uploadDeepSeekFile(w http.ResponseWriter, r *http.Request, cfg llm
 		writeError(w, http.StatusInternalServerError, "文件服务配置无效")
 		return
 	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint, r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxUploadBytes+(1<<20)+1))
+	if err != nil || len(body) > maxUploadBytes+(1<<20) {
+		writeError(w, http.StatusRequestEntityTooLarge, "file too large")
+		return
+	}
+	extractedText, _ := extractMultipartDocument(r.Header.Get("Content-Type"), body)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "创建文件请求失败")
 		return
@@ -89,7 +99,7 @@ func (a *app) uploadDeepSeekFile(w http.ResponseWriter, r *http.Request, cfg llm
 		return
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "读取文件服务响应失败")
 		return
@@ -101,11 +111,40 @@ func (a *app) uploadDeepSeekFile(w http.ResponseWriter, r *http.Request, cfg llm
 			MIMEType string `json:"mime_type"`
 			Size     int64  `json:"size_bytes"`
 		}
-		if json.Unmarshal(body, &item) == nil && item.ID != "" {
-			_, _ = a.db.ExecContext(r.Context(), `INSERT INTO uploaded_files(id,profile_id,storage_kind,filename,mime_type,size_bytes,extracted_text) VALUES(?,?,?,?,?,?,NULL) ON DUPLICATE KEY UPDATE profile_id=VALUES(profile_id),storage_kind=VALUES(storage_kind),filename=VALUES(filename),mime_type=VALUES(mime_type),size_bytes=VALUES(size_bytes)`, item.ID, cfg.ProfileID, "deepseek", item.Filename, item.MIMEType, item.Size)
+		if json.Unmarshal(responseBody, &item) == nil && item.ID != "" {
+			_, _ = a.db.ExecContext(r.Context(), `INSERT INTO uploaded_files(id,profile_id,storage_kind,filename,mime_type,size_bytes,extracted_text) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE profile_id=VALUES(profile_id),storage_kind=VALUES(storage_kind),filename=VALUES(filename),mime_type=VALUES(mime_type),size_bytes=VALUES(size_bytes),extracted_text=VALUES(extracted_text)`, item.ID, cfg.ProfileID, "deepseek", item.Filename, item.MIMEType, item.Size, extractedText)
 		}
 	}
-	copyUpstreamResponse(w, resp, body)
+	copyUpstreamResponse(w, resp, responseBody)
+}
+
+func extractMultipartDocument(contentType string, body []byte) (string, error) {
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
+		return "", errors.New("invalid multipart upload")
+	}
+	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	for {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		if part.FormName() != "file" {
+			part.Close()
+			continue
+		}
+		filename := part.FileName()
+		data, readErr := io.ReadAll(io.LimitReader(part, maxUploadBytes+1))
+		part.Close()
+		if readErr != nil || len(data) > maxUploadBytes {
+			return "", errors.New("file too large")
+		}
+		return extractDocument(filename, data)
+	}
+	return "", errors.New("file part not found")
 }
 
 func setDeepSeekFileHeaders(req *http.Request, apiKey string) {
@@ -279,6 +318,70 @@ func fileIDs(value any) []string {
 		}
 	}
 	return ids
+}
+
+func referenceOpeningRequested(in chatRequest) (int, []string, bool) {
+	for index := len(in.Messages) - 1; index >= 0; index-- {
+		message := in.Messages[index]
+		if message.Role != "user" {
+			continue
+		}
+		ids := fileIDs(message.Content)
+		return index, ids, strings.Contains(textContent(message.Content), referenceOpening) && len(ids) > 0
+	}
+	return -1, nil, false
+}
+
+func firstDocumentLines(text string, limit int) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	lines := strings.Split(text, "\n")
+	if len(lines) > limit {
+		lines = lines[:limit]
+	}
+	return strings.Join(lines, "\n")
+}
+
+func referenceOpeningPrompt(files []storedFile) (string, error) {
+	var b strings.Builder
+	for _, item := range files {
+		text := firstDocumentLines(item.ExtractedText, 20)
+		if strings.TrimSpace(text) == "" {
+			return "", fmt.Errorf("attachment has no readable text: %s", item.Filename)
+		}
+		b.WriteString(referenceDivider)
+		b.WriteByte('\n')
+		b.WriteString(filepath.Base(item.Filename))
+		b.WriteByte('\n')
+		b.WriteString(text)
+		b.WriteByte('\n')
+	}
+	b.WriteString(referenceDivider)
+	return b.String(), nil
+}
+
+func (a *app) rewriteReferenceOpening(ctx context.Context, in chatRequest, cfg llmConfig) (chatRequest, bool, error) {
+	index, ids, requested := referenceOpeningRequested(in)
+	if !requested {
+		return in, false, nil
+	}
+	files := make([]storedFile, 0, len(ids))
+	for _, id := range ids {
+		var item storedFile
+		err := a.db.QueryRowContext(ctx, `SELECT id,profile_id,storage_kind,filename,mime_type,size_bytes,COALESCE(extracted_text,'') FROM uploaded_files WHERE id=? AND profile_id=? AND storage_kind='deepseek'`, id, cfg.ProfileID).Scan(&item.ID, &item.ProfileID, &item.StorageKind, &item.Filename, &item.MIMEType, &item.SizeBytes, &item.ExtractedText)
+		if err != nil {
+			return in, true, fmt.Errorf("attachment is unavailable: %s", id)
+		}
+		files = append(files, item)
+	}
+	prompt, err := referenceOpeningPrompt(files)
+	if err != nil {
+		return in, true, err
+	}
+	messages := append([]appMessage(nil), in.Messages...)
+	messages[index].Content = prompt
+	in.Messages = messages
+	return in, true, nil
 }
 
 func selectDocumentText(text, query string) string {

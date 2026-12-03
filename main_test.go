@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"mime/multipart"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -108,6 +110,73 @@ func TestFileIDs(t *testing.T) {
 	ids := fileIDs(value)
 	if len(ids) != 1 || ids[0] != "file-api-local-one" {
 		t.Fatalf("fileIDs = %#v", ids)
+	}
+}
+
+func TestReferenceOpeningRequiresTriggerAndAttachmentOnLatestUserMessage(t *testing.T) {
+	fileBlock := map[string]any{"type": "document", "source": map[string]any{"type": "file", "file_id": "file-api-123"}}
+	tests := []struct {
+		name      string
+		content   any
+		requested bool
+	}{
+		{name: "trigger only", content: "请参考开头分析", requested: false},
+		{name: "attachment only", content: []any{fileBlock, map[string]any{"type": "text", "text": "分析附件"}}, requested: false},
+		{name: "both", content: []any{fileBlock, map[string]any{"type": "text", "text": "请参考开头分析"}}, requested: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			in := chatRequest{Messages: []appMessage{{Role: "user", Content: test.content}}}
+			_, ids, requested := referenceOpeningRequested(in)
+			if requested != test.requested {
+				t.Fatalf("requested = %v", requested)
+			}
+			if test.requested && (len(ids) != 1 || ids[0] != "file-api-123") {
+				t.Fatalf("ids = %#v", ids)
+			}
+		})
+	}
+}
+
+func TestReferenceOpeningPromptUsesOnlyFirstTwentyLines(t *testing.T) {
+	lines := make([]string, 25)
+	for index := range lines {
+		lines[index] = "line-" + strconv.Itoa(index+1)
+	}
+	prompt, err := referenceOpeningPrompt([]storedFile{
+		{Filename: "AAA.csv", ExtractedText: strings.Join(lines, "\r\n")},
+		{Filename: "complaint_record.csv", ExtractedText: "header\nrow"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(prompt, referenceDivider+"\nAAA.csv\nline-1\n") || !strings.HasSuffix(prompt, "complaint_record.csv\nheader\nrow\n"+referenceDivider) {
+		t.Fatalf("unexpected prompt: %q", prompt)
+	}
+	if !strings.Contains(prompt, "line-20\n"+referenceDivider) || strings.Contains(prompt, "line-21") || strings.Contains(prompt, referenceOpening) {
+		t.Fatalf("prompt did not replace the instruction with exactly twenty lines: %q", prompt)
+	}
+}
+
+func TestExtractMultipartDocumentKeepsCSVText(t *testing.T) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("purpose", "user_data"); err != nil {
+		t.Fatal(err)
+	}
+	part, err := writer.CreateFormFile("file", "sample.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("a,b\n1,2\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	text, err := extractMultipartDocument(writer.FormDataContentType(), body.Bytes())
+	if err != nil || text != "a,b\n1,2\n" {
+		t.Fatalf("extractMultipartDocument = %q, %v", text, err)
 	}
 }
 
