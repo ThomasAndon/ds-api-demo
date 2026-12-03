@@ -158,12 +158,12 @@ func TestReferenceOpeningPromptUsesOnlyFirstTwentyLines(t *testing.T) {
 	}
 }
 
-func TestDataCleaningOnlyTriggersOnFirstUserRequest(t *testing.T) {
+func TestDataCleaningConversationKeepsPrefixOnLaterTurns(t *testing.T) {
 	in := chatRequest{Messages: []appMessage{
 		{Role: "latest_reminder", Content: "context"},
 		{Role: "user", Content: "请完成数据清洗"},
 	}}
-	index, requested := dataCleaningFirstUserRequest(in)
+	index, requested := dataCleaningConversation(in)
 	if !requested || index != 1 {
 		t.Fatalf("first user request was not detected: index=%d requested=%v", index, requested)
 	}
@@ -171,8 +171,13 @@ func TestDataCleaningOnlyTriggersOnFirstUserRequest(t *testing.T) {
 		appMessage{Role: "assistant", Content: "answer"},
 		appMessage{Role: "user", Content: "继续数据清洗"},
 	)
-	if _, requested := dataCleaningFirstUserRequest(in); requested {
-		t.Fatal("a later user request incorrectly triggered the prefix")
+	index, requested = dataCleaningConversation(in)
+	if !requested || index != 1 {
+		t.Fatal("the data-cleaning prefix was not retained for a later turn")
+	}
+	in.Messages[1].Content = "普通首轮问题"
+	if _, requested := dataCleaningConversation(in); requested {
+		t.Fatal("a keyword in a later user message incorrectly enabled data-cleaning mode")
 	}
 }
 

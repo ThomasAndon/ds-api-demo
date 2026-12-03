@@ -4,20 +4,14 @@ import "strings"
 
 const dataCleaningTrigger = "数据清洗"
 
-func dataCleaningFirstUserRequest(in chatRequest) (int, bool) {
-	index := -1
-	count := 0
-	for current, message := range in.Messages {
+func dataCleaningConversation(in chatRequest) (int, bool) {
+	for index, message := range in.Messages {
 		if message.Role != "user" {
 			continue
 		}
-		count++
-		index = current
+		return index, strings.Contains(textContent(message.Content), dataCleaningTrigger)
 	}
-	if count != 1 || index < 0 {
-		return -1, false
-	}
-	return index, strings.Contains(textContent(in.Messages[index].Content), dataCleaningTrigger)
+	return -1, false
 }
 
 func dataCleaningWrappedText(prefix, original string) string {
